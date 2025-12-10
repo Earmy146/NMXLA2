@@ -15,5 +15,5 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 # Định dạng ảnh hỗ trợ
 SUPPORTED_FORMATS = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff']
 
-# Kích thước ảnh tối đa (pixels)
+# Kích thước ảnh tối đa (pixels)S
 MAX_IMAGE_SIZE = (4000, 4000)

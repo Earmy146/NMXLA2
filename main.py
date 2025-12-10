@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-IMAGE PROCESSING TOOLKIT - LAUNCHER
-====================================
-File khởi chạy chính - Cho phép chọn giao diện CLI hoặc GUI
+IMAGE PROCESSING TOOLKIT
+=========================
+Công cụ xử lý ảnh với giao diện đồ họa
 """
 
+import tkinter as tk
+from tkinter import messagebox
 import sys
 import os
 
@@ -32,95 +34,72 @@ def print_banner():
 ║                                                               ║
 ╚═══════════════════════════════════════════════════════════════╝
 {Colors.END}
-"""
+    """
     print(banner)
-
-
-def print_menu():
-    """In menu chọn giao diện"""
-    menu = f"""
-{Colors.YELLOW}{Colors.BOLD}
-╔══════════════ CHỌN GIAO DIỆN ══════════════╗
-║                                            ║
-║  1. 🖥️  Giao diện Terminal (CLI)          ║
-║  2. 🖼️  Giao diện đồ họa (GUI)            ║
-║  3. ❌ Thoát                               ║
-║                                            ║
-╚════════════════════════════════════════════╝
-{Colors.END}
-"""
-    print(menu)
-
-
-def run_cli():
-    """Chạy giao diện CLI"""
-    try:
-        from cli.terminal_app import ImageProcessingApp
-        
-        print(f"\n{Colors.GREEN}🚀 Khởi động giao diện Terminal...{Colors.END}\n")
-        app = ImageProcessingApp()
-        app.run()
-        
-    except ImportError as e:
-        print(f"{Colors.RED}❌ Không tìm thấy module CLI: {e}{Colors.END}")
-        print(f"{Colors.YELLOW}💡 Tạo file cli/terminal_app.py hoặc sử dụng GUI{Colors.END}")
-    except Exception as e:
-        print(f"{Colors.RED}❌ Lỗi khi chạy CLI: {e}{Colors.END}")
-
-
-def run_gui():
-    """Chạy giao diện GUI"""
-    try:
-        import tkinter as tk
-        from gui.interface import ImageProcessingGUI
-        
-        print(f"\n{Colors.GREEN}🚀 Khởi động giao diện GUI...{Colors.END}\n")
-        
-        root = tk.Tk()
-        app = ImageProcessingGUI(root)
-        root.mainloop()
-        
-    except ImportError as e:
-        print(f"{Colors.RED}❌ Không tìm thấy module GUI: {e}{Colors.END}")
-        print(f"{Colors.YELLOW}💡 Cài đặt tkinter: sudo apt-get install python3-tk{Colors.END}")
-    except Exception as e:
-        print(f"{Colors.RED}❌ Lỗi khi chạy GUI: {e}{Colors.END}")
+    print(f"{Colors.GREEN}🚀 Đang khởi động giao diện đồ họa...{Colors.END}\n")
 
 
 def main():
-    """Hàm main"""
-    # Clear screen
-    os.system('cls' if os.name == 'nt' else 'clear')
+    """Hàm khởi chạy ứng dụng"""
     
+    # Clear screen và hiển thị banner
+    os.system('cls' if os.name == 'nt' else 'clear')
     print_banner()
     
-    # Kiểm tra tham số dòng lệnh
-    if len(sys.argv) > 1:
-        mode = sys.argv[1].lower()
+    try:
+        # Import GUI
+        from gui.interface import ImageProcessingGUI
         
-        if mode in ['cli', 'terminal', 'console']:
-            run_cli()
-            return
-        elif mode in ['gui', 'window', 'graphic']:
-            run_gui()
-            return
-    
-    # Hiển thị menu chọn
-    while True:
-        print_menu()
-        choice = input(f"{Colors.GREEN}{Colors.BOLD}Chọn giao diện (1-3): {Colors.END}").strip()
+        # Tạo cửa sổ chính
+        root = tk.Tk()
         
-        if choice == '1':
-            run_cli()
-            break
-        elif choice == '2':
-            run_gui()
-            break
-        elif choice == '3':
-            print(f"\n{Colors.CYAN}👋 Cảm ơn bạn đã sử dụng! Tạm biệt!{Colors.END}\n")
-            break
-        else:
-            print(f"{Colors.RED}❌ Lựa chọn không hợp lệ! Vui lòng chọn 1, 2 hoặc 3.{Colors.END}\n")
+        # Khởi tạo ứng dụng
+        app = ImageProcessingGUI(root)
+        
+        print(f"{Colors.GREEN}✅ Giao diện đã sẵn sàng!{Colors.END}")
+        print(f"{Colors.YELLOW}💡 Đóng cửa sổ để thoát chương trình{Colors.END}\n")
+        
+        # Chạy vòng lặp sự kiện
+        root.mainloop()
+        
+        print(f"\n{Colors.CYAN}👋 Cảm ơn bạn đã sử dụng! Tạm biệt!{Colors.END}\n")
+        
+    except ImportError as e:
+        error_msg = (
+            f"{Colors.RED}{Colors.BOLD}❌ KHÔNG THỂ KHỞI ĐỘNG{Colors.END}\n\n"
+            f"{Colors.YELLOW}Lỗi:{Colors.END} {e}\n\n"
+            f"{Colors.YELLOW}Vui lòng kiểm tra:{Colors.END}\n"
+            f"  1. File gui/interface.py có tồn tại không?\n"
+            f"  2. Các module cần thiết đã được cài đặt chưa?\n"
+            f"     - tkinter: sudo apt-get install python3-tk (Linux)\n"
+            f"     - PIL: pip install Pillow\n"
+            f"     - OpenCV: pip install opencv-python\n"
+        )
+        
+        print(error_msg)
+        
+        # Hiển thị dialog lỗi nếu tkinter có sẵn
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("Lỗi khởi động", str(e))
+        except:
+            pass
+        
+        sys.exit(1)
+        
+    except Exception as e:
+        error_msg = f"{Colors.RED}❌ LỖI: {e}{Colors.END}"
+        print(error_msg)
+        
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("Lỗi", str(e))
+        except:
+            pass
+        
+        sys.exit(1)
 
 
 if __name__ == "__main__":
@@ -128,5 +107,4 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         print(f"\n{Colors.CYAN}👋 Đã thoát chương trình!{Colors.END}")
-    except Exception as e:
-        print(f"{Colors.RED}❌ Lỗi: {e}{Colors.END}")
+        sys.exit(0)

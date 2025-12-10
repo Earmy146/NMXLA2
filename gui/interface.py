@@ -3,7 +3,7 @@
 """
 IMAGE PROCESSING GUI APPLICATION
 =================================
-Giao diện đồ họa với Tkinter
+Giao diện đồ họa với Tkinter và thanh kéo tham số động
 """
 
 import tkinter as tk
@@ -15,12 +15,9 @@ from datetime import datetime
 
 # Import các module xử lý
 from modules.filters import ImageFilters
-from modules.edge_detection import EdgeDetection
 from modules.compression import ImageCompression
-from modules.steganography import Steganography
-from modules.sketch import PencilSketch
 from modules.watermark import Watermark
-from modules.colorization import ImageColorization
+from modules.transform import ImageTransform
 from utils.image_handler import ImageHandler
 from config.settings import UPLOAD_DIR, OUTPUT_DIR
 
@@ -40,9 +37,16 @@ class ImageProcessingGUI:
         self.processed_image = None
         self.processed_image_path = None
         
+        # Dictionary lưu trữ các slider và giá trị tham số
+        self.param_sliders = {}
+        self.param_values = {}
+        
         # Handler
         self.handler = ImageHandler()
-        self.colorizer = ImageColorization()
+        
+        # Lấy danh sách filters và transform methods với tham số
+        self.filters_info = ImageFilters.get_all_filters()
+        self.transforms_info = ImageTransform.get_all_transforms()
         
         # Tạo giao diện
         self.create_widgets()
@@ -73,9 +77,42 @@ class ImageProcessingGUI:
         left_panel.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
         left_panel.pack_propagate(False)
         
+        # Tạo canvas với scrollbar cho left panel
+        canvas_container = tk.Frame(left_panel, bg='#2d2d44')
+        canvas_container.pack(fill=tk.BOTH, expand=True)
+        
+        scrollbar = ttk.Scrollbar(canvas_container, orient="vertical")
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        self.left_canvas = tk.Canvas(
+            canvas_container,
+            bg='#2d2d44',
+            yscrollcommand=scrollbar.set,
+            highlightthickness=0
+        )
+        self.left_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.left_canvas.yview)
+        
+        # Frame chứa nội dung trong canvas
+        self.scrollable_frame = tk.Frame(self.left_canvas, bg='#2d2d44')
+        self.canvas_window = self.left_canvas.create_window(
+            (0, 0),
+            window=self.scrollable_frame,
+            anchor="nw"
+        )
+        
+        # Cập nhật scroll region khi frame thay đổi kích thước
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.left_canvas.configure(scrollregion=self.left_canvas.bbox("all"))
+        )
+        
+        # Bind mousewheel
+        self.left_canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+        
         # Title
         control_title = tk.Label(
-            left_panel,
+            self.scrollable_frame,
             text="⚙️ CHỨC NĂNG",
             font=('Arial', 16, 'bold'),
             bg='#2d2d44',
@@ -85,7 +122,7 @@ class ImageProcessingGUI:
         
         # Upload Button
         self.upload_btn = tk.Button(
-            left_panel,
+            self.scrollable_frame,
             text="📂 CHỌN ẢNH",
             font=('Arial', 12, 'bold'),
             bg='#00d9ff',
@@ -98,11 +135,11 @@ class ImageProcessingGUI:
         self.upload_btn.pack(pady=10, padx=20, fill=tk.X)
         
         # Separator
-        ttk.Separator(left_panel, orient='horizontal').pack(fill=tk.X, pady=15, padx=20)
+        ttk.Separator(self.scrollable_frame, orient='horizontal').pack(fill=tk.X, pady=15, padx=20)
         
         # Category Selection
         category_label = tk.Label(
-            left_panel,
+            self.scrollable_frame,
             text="Chọn loại xử lý:",
             font=('Arial', 11),
             bg='#2d2d44',
@@ -114,17 +151,13 @@ class ImageProcessingGUI:
         
         categories = [
             ("🎨 Bộ lọc ảnh", "filters"),
-            ("🔍 Phát hiện cạnh", "edge"),
-            ("📦 Nén ảnh", "compress"),
-            ("🖊️ Phác họa", "sketch"),
-            ("🎨 Tô màu AI", "colorize"),
-            ("🔐 Giấu tin", "stego"),
+            ("🔄 Xoay & Biến đổi", "transform"),
             ("💧 Watermark", "watermark")
         ]
         
         for text, value in categories:
             rb = tk.Radiobutton(
-                left_panel,
+                self.scrollable_frame,
                 text=text,
                 variable=self.category_var,
                 value=value,
@@ -139,15 +172,18 @@ class ImageProcessingGUI:
             rb.pack(anchor=tk.W, padx=30, pady=5)
         
         # Separator
-        ttk.Separator(left_panel, orient='horizontal').pack(fill=tk.X, pady=15, padx=20)
+        ttk.Separator(self.scrollable_frame, orient='horizontal').pack(fill=tk.X, pady=15, padx=20)
         
         # Options Frame (dynamic)
-        self.options_frame = tk.Frame(left_panel, bg='#2d2d44')
+        self.options_frame = tk.Frame(self.scrollable_frame, bg='#2d2d44')
         self.options_frame.pack(fill=tk.BOTH, expand=True, padx=20)
+        
+        # Separator
+        ttk.Separator(self.scrollable_frame, orient='horizontal').pack(fill=tk.X, pady=15, padx=20)
         
         # Process Button
         self.process_btn = tk.Button(
-            left_panel,
+            self.scrollable_frame,
             text="▶️ XỬ LÝ ẢNH",
             font=('Arial', 12, 'bold'),
             bg='#4ade80',
@@ -162,7 +198,7 @@ class ImageProcessingGUI:
         
         # Save Button
         self.save_btn = tk.Button(
-            left_panel,
+            self.scrollable_frame,
             text="💾 LƯU ẢNH",
             font=('Arial', 12, 'bold'),
             bg='#f59e0b',
@@ -239,31 +275,33 @@ class ImageProcessingGUI:
         # Initialize options
         self.on_category_change()
     
+    def _on_mousewheel(self, event):
+        """Xử lý cuộn chuột"""
+        self.left_canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+    
     def on_category_change(self):
         """Thay đổi options khi chọn category khác"""
         # Clear old options
         for widget in self.options_frame.winfo_children():
             widget.destroy()
         
+        # Clear param storage
+        self.param_sliders.clear()
+        self.param_values.clear()
+        
         category = self.category_var.get()
         
         if category == "filters":
             self.create_filter_options()
-        elif category == "edge":
-            self.create_edge_options()
+        elif category == "transform":
+            self.create_transform_options()
         elif category == "compress":
             self.create_compress_options()
-        elif category == "sketch":
-            self.create_sketch_options()
-        elif category == "colorize":
-            self.create_colorize_options()
-        elif category == "stego":
-            self.create_stego_options()
         elif category == "watermark":
             self.create_watermark_options()
     
     def create_filter_options(self):
-        """Tạo options cho bộ lọc"""
+        """Tạo options cho bộ lọc với thanh kéo tham số"""
         label = tk.Label(
             self.options_frame,
             text="Chọn bộ lọc:",
@@ -273,13 +311,7 @@ class ImageProcessingGUI:
         )
         label.pack(anchor=tk.W, pady=(0, 5))
         
-        filters = [
-            "Grayscale", "Blur", "Sharpen", "Edge Detection",
-            "Invert Colors", "Cartoonize", "Pixelate", "Thermal Vision",
-            "Vintage", "Watercolor", "Cinematic", "Pencil Sketch",
-            "Lomo", "Rainbow"
-        ]
-        
+        filters = list(self.filters_info.keys())
         self.filter_var = tk.StringVar(value=filters[0])
         
         filter_menu = ttk.Combobox(
@@ -290,32 +322,221 @@ class ImageProcessingGUI:
             font=('Arial', 10)
         )
         filter_menu.pack(fill=tk.X, pady=5)
+        filter_menu.bind('<<ComboboxSelected>>', self.on_filter_change)
+        
+        # Frame chứa các tham số
+        self.params_container = tk.Frame(self.options_frame, bg='#2d2d44')
+        self.params_container.pack(fill=tk.X, pady=10)
+        
+        # Hiển thị tham số của filter đầu tiên
+        self.update_filter_params()
     
-    def create_edge_options(self):
-        """Tạo options cho phát hiện cạnh"""
+    def on_filter_change(self, event=None):
+        """Cập nhật tham số khi thay đổi filter"""
+        self.update_filter_params()
+    
+    def update_filter_params(self):
+        """Cập nhật các thanh kéo tham số cho filter hiện tại"""
+        # Xóa các widget cũ
+        for widget in self.params_container.winfo_children():
+            widget.destroy()
+        
+        self.param_sliders.clear()
+        self.param_values.clear()
+        
+        # Lấy thông tin filter hiện tại
+        filter_name = self.filter_var.get()
+        filter_info = self.filters_info.get(filter_name, {})
+        params_info = filter_info.get('params', {})
+        
+        if not params_info:
+            no_param_label = tk.Label(
+                self.params_container,
+                text="(Không có tham số điều chỉnh)",
+                font=('Arial', 9, 'italic'),
+                bg='#2d2d44',
+                fg='#888888'
+            )
+            no_param_label.pack(pady=10)
+            return
+        
+        # Tạo separator
+        ttk.Separator(self.params_container, orient='horizontal').pack(fill=tk.X, pady=5)
+        
+        # Title
+        params_title = tk.Label(
+            self.params_container,
+            text="⚙️ Tham số điều chỉnh:",
+            font=('Arial', 10, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff'
+        )
+        params_title.pack(anchor=tk.W, pady=(5, 10))
+        
+        # Tạo slider cho mỗi tham số
+        for param_name, param_config in params_info.items():
+            self.create_parameter_slider(param_name, param_config)
+    
+    def create_transform_options(self):
+        """Tạo options cho biến đổi hình học với thanh kéo tham số"""
         label = tk.Label(
             self.options_frame,
-            text="Chọn thuật toán:",
+            text="Chọn phép biến đổi:",
             font=('Arial', 10, 'bold'),
             bg='#2d2d44',
             fg='#ffffff'
         )
         label.pack(anchor=tk.W, pady=(0, 5))
         
-        methods = ["Canny", "Sobel", "Laplacian", "Prewitt", "Roberts", "Kirsch", "Robinson"]
+        transforms = list(self.transforms_info.keys())
+        self.transform_var = tk.StringVar(value=transforms[0])
         
-        self.edge_var = tk.StringVar(value=methods[0])
-        
-        edge_menu = ttk.Combobox(
+        transform_menu = ttk.Combobox(
             self.options_frame,
-            textvariable=self.edge_var,
-            values=methods,
+            textvariable=self.transform_var,
+            values=transforms,
             state='readonly',
             font=('Arial', 10)
         )
-        edge_menu.pack(fill=tk.X, pady=5)
+        transform_menu.pack(fill=tk.X, pady=5)
+        transform_menu.bind('<<ComboboxSelected>>', self.on_transform_change)
+        
+        # Frame chứa các tham số
+        self.transform_params_container = tk.Frame(self.options_frame, bg='#2d2d44')
+        self.transform_params_container.pack(fill=tk.X, pady=10)
+        
+        # Hiển thị tham số của transform đầu tiên
+        self.update_transform_params()
     
-    def create_compress_options(self):
+    def on_transform_change(self, event=None):
+        """Cập nhật tham số khi thay đổi transform"""
+        self.update_transform_params()
+    
+    def update_transform_params(self):
+        """Cập nhật các thanh kéo tham số cho transform hiện tại"""
+        # Xóa các widget cũ
+        for widget in self.transform_params_container.winfo_children():
+            widget.destroy()
+        
+        self.param_sliders.clear()
+        self.param_values.clear()
+        
+        # Lấy thông tin transform hiện tại
+        transform_name = self.transform_var.get()
+        transform_info = self.transforms_info.get(transform_name, {})
+        params_info = transform_info.get('params', {})
+        
+        if not params_info:
+            no_param_label = tk.Label(
+                self.transform_params_container,
+                text="(Không có tham số điều chỉnh)",
+                font=('Arial', 9, 'italic'),
+                bg='#2d2d44',
+                fg='#888888'
+            )
+            no_param_label.pack(pady=10)
+            return
+        
+        # Tạo separator
+        ttk.Separator(self.transform_params_container, orient='horizontal').pack(fill=tk.X, pady=5)
+        
+        # Title
+        params_title = tk.Label(
+            self.transform_params_container,
+            text="⚙️ Tham số điều chỉnh:",
+            font=('Arial', 10, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff'
+        )
+        params_title.pack(anchor=tk.W, pady=(5, 10))
+        
+        # Tạo slider cho mỗi tham số
+        for param_name, param_config in params_info.items():
+            self.create_parameter_slider(param_name, param_config)
+    
+    def create_parameter_slider(self, param_name, config):
+        """Tạo một slider cho tham số (dùng chung cho filters và transform)"""
+        # Xác định container phù hợp
+        category = self.category_var.get()
+        if category == "filters":
+            container = self.params_container
+        elif category == "transform":
+            container = self.transform_params_container
+        else:
+            container = self.params_container
+        
+        frame = tk.Frame(container, bg='#2d2d44')
+        frame.pack(fill=tk.X, pady=8)
+        
+        # Label với giá trị hiện tại
+        label_text = config.get('label', param_name)
+        default_val = config.get('default', config.get('min', 0))
+        
+        # Xác định kiểu dữ liệu: integer cho các tham số đặc biệt
+        min_val = config.get('min', 0)
+        max_val = config.get('max', 100)
+        step = config.get('step', 1 if max_val - min_val > 10 else 0.1)
+        
+        # Nếu step >= 1 hoặc tên tham số chứa các từ khóa, dùng IntVar
+        int_params = ['size', 'block', 'ksize', 'aperture', 'threshold', 'direction', 'd', 'frequency', 'angle', 'scale']
+        is_int_param = any(keyword in param_name.lower() for keyword in int_params)
+        
+        if step >= 1 or is_int_param:
+            value_var = tk.IntVar(value=int(default_val))
+            step = max(1, int(step))
+        else:
+            value_var = tk.DoubleVar(value=default_val)
+        
+        self.param_values[param_name] = value_var
+        
+        label_frame = tk.Frame(frame, bg='#2d2d44')
+        label_frame.pack(fill=tk.X)
+        
+        label = tk.Label(
+            label_frame,
+            text=label_text + ":",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        )
+        label.pack(side=tk.LEFT)
+        
+        value_label = tk.Label(
+            label_frame,
+            textvariable=value_var,
+            font=('Arial', 9, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff',
+            width=8
+        )
+        value_label.pack(side=tk.RIGHT)
+        
+        # Slider
+        slider = tk.Scale(
+            frame,
+            from_=min_val,
+            to=max_val,
+            variable=value_var,
+            orient=tk.HORIZONTAL,
+            resolution=step,
+            bg='#2d2d44',
+            fg='#ffffff',
+            highlightthickness=0,
+            troughcolor='#1e1e2e',
+            activebackground='#00d9ff',
+            showvalue=False,
+            command=lambda v: self.on_param_change(param_name, v)
+        )
+        slider.pack(fill=tk.X, pady=2)
+        
+        self.param_sliders[param_name] = slider
+    
+    def on_param_change(self, param_name, value):
+        """Callback khi giá trị tham số thay đổi"""
+        # Tự động xử lý lại nếu đã có ảnh xử lý
+        if self.current_image is not None and hasattr(self, 'auto_update_var'):
+            if self.auto_update_var.get():
+                self.process_image()
         """Tạo options cho nén ảnh"""
         # Quality
         quality_label = tk.Label(
@@ -328,6 +549,16 @@ class ImageProcessingGUI:
         quality_label.pack(anchor=tk.W, pady=(0, 5))
         
         self.quality_var = tk.IntVar(value=85)
+        
+        quality_value_label = tk.Label(
+            self.options_frame,
+            textvariable=self.quality_var,
+            font=('Arial', 9, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff'
+        )
+        quality_value_label.pack(anchor=tk.E, pady=2)
+        
         quality_scale = tk.Scale(
             self.options_frame,
             from_=0,
@@ -336,7 +567,9 @@ class ImageProcessingGUI:
             orient=tk.HORIZONTAL,
             bg='#2d2d44',
             fg='#ffffff',
-            highlightthickness=0
+            highlightthickness=0,
+            troughcolor='#1e1e2e',
+            showvalue=False
         )
         quality_scale.pack(fill=tk.X, pady=5)
         
@@ -364,123 +597,6 @@ class ImageProcessingGUI:
                 selectcolor='#1e1e2e'
             )
             rb.pack(anchor=tk.W, padx=10)
-    
-    def create_sketch_options(self):
-        """Tạo options cho phác họa"""
-        label = tk.Label(
-            self.options_frame,
-            text="Loại phác họa:",
-            font=('Arial', 10, 'bold'),
-            bg='#2d2d44',
-            fg='#ffffff'
-        )
-        label.pack(anchor=tk.W, pady=(0, 5))
-        
-        self.sketch_var = tk.StringVar(value="Black & White")
-        
-        for sketch_type in ["Black & White", "Colored", "Detailed"]:
-            rb = tk.Radiobutton(
-                self.options_frame,
-                text=sketch_type,
-                variable=self.sketch_var,
-                value=sketch_type,
-                font=('Arial', 9),
-                bg='#2d2d44',
-                fg='#ffffff',
-                selectcolor='#1e1e2e'
-            )
-            rb.pack(anchor=tk.W, padx=10, pady=3)
-    
-    def create_colorize_options(self):
-        """Tạo options cho tô màu"""
-        info_label = tk.Label(
-            self.options_frame,
-            text="Tô màu ảnh xám bằng AI\n(DeOldify)",
-            font=('Arial', 9),
-            bg='#2d2d44',
-            fg='#aaaaaa',
-            justify=tk.LEFT
-        )
-        info_label.pack(anchor=tk.W, pady=5)
-        
-        if not self.colorizer.deoldify_available:
-            warning = tk.Label(
-                self.options_frame,
-                text="⚠️ DeOldify chưa cài đặt\nSẽ dùng colormap thay thế",
-                font=('Arial', 9),
-                bg='#2d2d44',
-                fg='#f59e0b',
-                justify=tk.LEFT
-            )
-            warning.pack(anchor=tk.W, pady=5)
-    
-    def create_stego_options(self):
-        """Tạo options cho steganography"""
-        label = tk.Label(
-            self.options_frame,
-            text="Chức năng:",
-            font=('Arial', 10, 'bold'),
-            bg='#2d2d44',
-            fg='#ffffff'
-        )
-        label.pack(anchor=tk.W, pady=(0, 5))
-        
-        self.stego_mode = tk.StringVar(value="hide")
-        
-        rb1 = tk.Radiobutton(
-            self.options_frame,
-            text="Giấu tin nhắn",
-            variable=self.stego_mode,
-            value="hide",
-            font=('Arial', 9),
-            bg='#2d2d44',
-            fg='#ffffff',
-            selectcolor='#1e1e2e',
-            command=self.toggle_stego_input
-        )
-        rb1.pack(anchor=tk.W, padx=10, pady=3)
-        
-        rb2 = tk.Radiobutton(
-            self.options_frame,
-            text="Trích xuất tin nhắn",
-            variable=self.stego_mode,
-            value="reveal",
-            font=('Arial', 9),
-            bg='#2d2d44',
-            fg='#ffffff',
-            selectcolor='#1e1e2e',
-            command=self.toggle_stego_input
-        )
-        rb2.pack(anchor=tk.W, padx=10, pady=3)
-        
-        # Text input for hiding
-        self.stego_text_label = tk.Label(
-            self.options_frame,
-            text="Tin nhắn cần giấu:",
-            font=('Arial', 9),
-            bg='#2d2d44',
-            fg='#ffffff'
-        )
-        self.stego_text_label.pack(anchor=tk.W, pady=(10, 3))
-        
-        self.stego_text = tk.Text(
-            self.options_frame,
-            height=4,
-            font=('Arial', 9),
-            bg='#1e1e2e',
-            fg='#ffffff',
-            insertbackground='#ffffff'
-        )
-        self.stego_text.pack(fill=tk.X, pady=3)
-    
-    def toggle_stego_input(self):
-        """Toggle text input for steganography"""
-        if self.stego_mode.get() == "hide":
-            self.stego_text_label.pack(anchor=tk.W, pady=(10, 3))
-            self.stego_text.pack(fill=tk.X, pady=3)
-        else:
-            self.stego_text_label.pack_forget()
-            self.stego_text.pack_forget()
     
     def create_watermark_options(self):
         """Tạo options cho watermark"""
@@ -539,30 +655,362 @@ class ImageProcessingGUI:
             insertbackground='#ffffff'
         )
         self.watermark_text_entry.pack(fill=tk.X, pady=3)
+        self.watermark_text_entry.insert(0, "Copyright © 2024")
         
-        # Image input
-        self.watermark_image_btn = tk.Button(
+        # === VỊ TRÍ WATERMARK ===
+        ttk.Separator(self.options_frame, orient='horizontal').pack(fill=tk.X, pady=10)
+        
+        position_title = tk.Label(
             self.options_frame,
-            text="Chọn ảnh watermark",
+            text="📍 Vị trí Watermark:",
+            font=('Arial', 10, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff'
+        )
+        position_title.pack(anchor=tk.W, pady=(0, 10))
+        
+        # Quick position buttons
+        quick_pos_label = tk.Label(
+            self.options_frame,
+            text="Vị trí nhanh:",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        )
+        quick_pos_label.pack(anchor=tk.W, pady=(0, 5))
+        
+        # Grid 3x3 cho 9 vị trí
+        quick_pos_frame = tk.Frame(self.options_frame, bg='#2d2d44')
+        quick_pos_frame.pack(pady=5)
+        
+        positions = [
+            ('↖', 'top-left'), ('↑', 'top-center'), ('↗', 'top-right'),
+            ('←', 'middle-left'), ('⊙', 'center'), ('→', 'middle-right'),
+            ('↙', 'bottom-left'), ('↓', 'bottom-center'), ('↘', 'bottom-right')
+        ]
+        
+        self.watermark_position = tk.StringVar(value='bottom-right')
+        
+        for i, (symbol, pos) in enumerate(positions):
+            btn = tk.Button(
+                quick_pos_frame,
+                text=symbol,
+                font=('Arial', 12, 'bold'),
+                width=3,
+                height=1,
+                bg='#444466',
+                fg='#ffffff',
+                activebackground='#00d9ff',
+                command=lambda p=pos: self.set_watermark_position(p)
+            )
+            btn.grid(row=i//3, column=i%3, padx=2, pady=2)
+        
+        # Điều chỉnh vi tế bằng slider
+        ttk.Separator(self.options_frame, orient='horizontal').pack(fill=tk.X, pady=10)
+        
+        fine_tune_label = tk.Label(
+            self.options_frame,
+            text="Điều chỉnh vị trí chi tiết:",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        )
+        fine_tune_label.pack(anchor=tk.W, pady=(0, 5))
+        
+        # X Position (Trái - Phải)
+        x_frame = tk.Frame(self.options_frame, bg='#2d2d44')
+        x_frame.pack(fill=tk.X, pady=5)
+        
+        x_label_frame = tk.Frame(x_frame, bg='#2d2d44')
+        x_label_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            x_label_frame,
+            text="← Trái / Phải →",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        ).pack(side=tk.LEFT)
+        
+        self.watermark_x_offset = tk.IntVar(value=0)
+        
+        tk.Label(
+            x_label_frame,
+            textvariable=self.watermark_x_offset,
+            font=('Arial', 9, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff',
+            width=6
+        ).pack(side=tk.RIGHT)
+        
+        x_slider = tk.Scale(
+            x_frame,
+            from_=-500,
+            to=500,
+            variable=self.watermark_x_offset,
+            orient=tk.HORIZONTAL,
+            resolution=5,
+            bg='#2d2d44',
+            fg='#ffffff',
+            highlightthickness=0,
+            troughcolor='#1e1e2e',
+            activebackground='#00d9ff',
+            showvalue=False
+        )
+        x_slider.pack(fill=tk.X)
+        
+        # Y Position (Trên - Dưới)
+        y_frame = tk.Frame(self.options_frame, bg='#2d2d44')
+        y_frame.pack(fill=tk.X, pady=5)
+        
+        y_label_frame = tk.Frame(y_frame, bg='#2d2d44')
+        y_label_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            y_label_frame,
+            text="↑ Trên / Dưới ↓",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        ).pack(side=tk.LEFT)
+        
+        self.watermark_y_offset = tk.IntVar(value=0)
+        
+        tk.Label(
+            y_label_frame,
+            textvariable=self.watermark_y_offset,
+            font=('Arial', 9, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff',
+            width=6
+        ).pack(side=tk.RIGHT)
+        
+        y_slider = tk.Scale(
+            y_frame,
+            from_=-500,
+            to=500,
+            variable=self.watermark_y_offset,
+            orient=tk.HORIZONTAL,
+            resolution=5,
+            bg='#2d2d44',
+            fg='#ffffff',
+            highlightthickness=0,
+            troughcolor='#1e1e2e',
+            activebackground='#00d9ff',
+            showvalue=False
+        )
+        y_slider.pack(fill=tk.X)
+        
+        # Reset button
+        reset_btn = tk.Button(
+            self.options_frame,
+            text="⟲ Reset vị trí",
+            font=('Arial', 9),
+            bg='#666688',
+            fg='#ffffff',
+            command=self.reset_watermark_position
+        )
+        reset_btn.pack(pady=5)
+        
+        # === CÁC THAM SỐ KHÁC ===
+        ttk.Separator(self.options_frame, orient='horizontal').pack(fill=tk.X, pady=10)
+        
+        # Font scale
+        font_label = tk.Label(
+            self.options_frame,
+            text="Kích thước chữ:",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        )
+        font_label.pack(anchor=tk.W, pady=(0, 3))
+        
+        self.watermark_font_scale = tk.DoubleVar(value=2.0)
+        
+        font_value_label = tk.Label(
+            self.options_frame,
+            textvariable=self.watermark_font_scale,
+            font=('Arial', 9, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff'
+        )
+        font_value_label.pack(anchor=tk.E)
+        
+        font_slider = tk.Scale(
+            self.options_frame,
+            from_=0.5,
+            to=5.0,
+            variable=self.watermark_font_scale,
+            orient=tk.HORIZONTAL,
+            resolution=0.1,
+            bg='#2d2d44',
+            fg='#ffffff',
+            highlightthickness=0,
+            troughcolor='#1e1e2e',
+            showvalue=False
+        )
+        font_slider.pack(fill=tk.X, pady=3)
+        
+        # Thickness
+        thickness_label = tk.Label(
+            self.options_frame,
+            text="Độ đậm nét:",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        )
+        thickness_label.pack(anchor=tk.W, pady=(5, 3))
+        
+        self.watermark_thickness = tk.IntVar(value=3)
+        
+        thickness_value_label = tk.Label(
+            self.options_frame,
+            textvariable=self.watermark_thickness,
+            font=('Arial', 9, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff'
+        )
+        thickness_value_label.pack(anchor=tk.E)
+        
+        thickness_slider = tk.Scale(
+            self.options_frame,
+            from_=1,
+            to=10,
+            variable=self.watermark_thickness,
+            orient=tk.HORIZONTAL,
+            resolution=1,
+            bg='#2d2d44',
+            fg='#ffffff',
+            highlightthickness=0,
+            troughcolor='#1e1e2e',
+            showvalue=False
+        )
+        thickness_slider.pack(fill=tk.X, pady=3)
+        
+        # Color picker
+        color_label = tk.Label(
+            self.options_frame,
+            text="Màu chữ:",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        )
+        color_label.pack(anchor=tk.W, pady=(5, 3))
+        
+        color_frame = tk.Frame(self.options_frame, bg='#2d2d44')
+        color_frame.pack(fill=tk.X)
+        
+        self.watermark_color = (255, 255, 255)  # Default white
+        
+        color_buttons = [
+            ("⬜ Trắng", (255, 255, 255)),
+            ("⬛ Đen", (0, 0, 0)),
+            ("🟥 Đỏ", (0, 0, 255)),
+            ("🟦 Xanh", (255, 0, 0)),
+            ("🟨 Vàng", (0, 255, 255))
+        ]
+        
+        for text, color in color_buttons:
+            btn = tk.Button(
+                color_frame,
+                text=text,
+                font=('Arial', 8),
+                bg='#444466',
+                fg='#ffffff',
+                command=lambda c=color: self.set_watermark_color(c)
+            )
+            btn.pack(side=tk.LEFT, padx=2, pady=2)
+        
+        # Image input (ẩn mặc định)
+        self.watermark_image_frame = tk.Frame(self.options_frame, bg='#2d2d44')
+        
+        self.watermark_image_btn = tk.Button(
+            self.watermark_image_frame,
+            text="📂 Chọn ảnh watermark",
             font=('Arial', 9),
             bg='#444466',
             fg='#ffffff',
             command=self.select_watermark_image
         )
+        self.watermark_image_btn.pack(fill=tk.X, pady=10)
+        
         self.watermark_image_path = None
         
+        # Transparency for image watermark
+        trans_label = tk.Label(
+            self.watermark_image_frame,
+            text="Độ trong suốt:",
+            font=('Arial', 9),
+            bg='#2d2d44',
+            fg='#ffffff'
+        )
+        trans_label.pack(anchor=tk.W, pady=(5, 3))
+        
+        self.watermark_transparency = tk.DoubleVar(value=0.6)
+        
+        trans_value_label = tk.Label(
+            self.watermark_image_frame,
+            textvariable=self.watermark_transparency,
+            font=('Arial', 9, 'bold'),
+            bg='#2d2d44',
+            fg='#00d9ff'
+        )
+        trans_value_label.pack(anchor=tk.E)
+        
+        trans_slider = tk.Scale(
+            self.watermark_image_frame,
+            from_=0.1,
+            to=1.0,
+            variable=self.watermark_transparency,
+            orient=tk.HORIZONTAL,
+            resolution=0.05,
+            bg='#2d2d44',
+            fg='#ffffff',
+            highlightthickness=0,
+            troughcolor='#1e1e2e',
+            showvalue=False
+        )
+        trans_slider.pack(fill=tk.X, pady=3)
+        
         self.toggle_watermark_input()
+    
+    def set_watermark_position(self, position):
+        """Thiết lập vị trí watermark nhanh"""
+        self.watermark_position.set(position)
+        # Reset offset khi chọn vị trí nhanh
+        self.watermark_x_offset.set(0)
+        self.watermark_y_offset.set(0)
+        self.update_status(f"Đã chọn vị trí: {position}")
+    
+    def reset_watermark_position(self):
+        """Reset vị trí watermark về mặc định"""
+        self.watermark_position.set('bottom-right')
+        self.watermark_x_offset.set(0)
+        self.watermark_y_offset.set(0)
+        self.update_status("Đã reset vị trí watermark")
+    
+    def set_watermark_color(self, color):
+        """Thiết lập màu watermark"""
+        self.watermark_color = color
+        color_names = {
+            (255, 255, 255): "Trắng",
+            (0, 0, 0): "Đen",
+            (0, 0, 255): "Đỏ",
+            (255, 0, 0): "Xanh",
+            (0, 255, 255): "Vàng"
+        }
+        self.update_status(f"Đã chọn màu: {color_names.get(color, 'Tùy chỉnh')}")
     
     def toggle_watermark_input(self):
         """Toggle watermark input"""
         if self.watermark_type.get() == "text":
             self.watermark_text_label.pack(anchor=tk.W, pady=(10, 3))
             self.watermark_text_entry.pack(fill=tk.X, pady=3)
-            self.watermark_image_btn.pack_forget()
+            self.watermark_image_frame.pack_forget()
         else:
             self.watermark_text_label.pack_forget()
             self.watermark_text_entry.pack_forget()
-            self.watermark_image_btn.pack(fill=tk.X, pady=10)
+            self.watermark_image_frame.pack(fill=tk.X, pady=10)
     
     def select_watermark_image(self):
         """Chọn ảnh watermark"""
@@ -660,16 +1108,10 @@ class ImageProcessingGUI:
             
             if category == "filters":
                 self.process_filter()
-            elif category == "edge":
-                self.process_edge()
+            elif category == "transform":
+                self.process_transform()
             elif category == "compress":
                 self.process_compress()
-            elif category == "sketch":
-                self.process_sketch()
-            elif category == "colorize":
-                self.process_colorize()
-            elif category == "stego":
-                self.process_stego()
             elif category == "watermark":
                 self.process_watermark()
             
@@ -685,41 +1127,41 @@ class ImageProcessingGUI:
     def process_filter(self):
         """Xử lý bộ lọc"""
         filter_name = self.filter_var.get()
-        filters_map = {
-            "Grayscale": ImageFilters.apply_grayscale,
-            "Blur": ImageFilters.apply_blur,
-            "Sharpen": ImageFilters.apply_sharpen,
-            "Edge Detection": ImageFilters.apply_edge_detection,
-            "Invert Colors": ImageFilters.apply_invert_colors,
-            "Cartoonize": ImageFilters.apply_cartoonize,
-            "Pixelate": ImageFilters.apply_pixelate,
-            "Thermal Vision": ImageFilters.apply_thermal_vision,
-            "Vintage": ImageFilters.apply_vintage,
-            "Watercolor": ImageFilters.apply_watercolor,
-            "Cinematic": ImageFilters.apply_cinematic,
-            "Pencil Sketch": ImageFilters.apply_pencil_sketch,
-            "Lomo": ImageFilters.apply_lomo,
-            "Rainbow": ImageFilters.apply_rainbow
-        }
+        filter_info = self.filters_info.get(filter_name)
         
-        self.processed_image = filters_map[filter_name](self.current_image.copy())
-    
-    def process_edge(self):
-        """Xử lý phát hiện cạnh"""
-        method_name = self.edge_var.get()
-        methods_map = {
-            "Canny": EdgeDetection.canny,
-            "Sobel": EdgeDetection.sobel,
-            "Laplacian": EdgeDetection.laplacian,
-            "Prewitt": EdgeDetection.prewitt,
-            "Roberts": EdgeDetection.roberts,
-            "Kirsch": EdgeDetection.kirsch,
-            "Robinson": EdgeDetection.robinson
-        }
+        if not filter_info:
+            raise Exception(f"Không tìm thấy filter: {filter_name}")
         
-        self.processed_image = methods_map[method_name](self.current_image.copy())
+        # Lấy function và tham số
+        filter_func = filter_info['func']
+        
+        # Thu thập giá trị tham số từ sliders
+        params = {}
+        for param_name, param_var in self.param_values.items():
+            params[param_name] = param_var.get()
+        
+        # Áp dụng filter với tham số
+        self.processed_image = filter_func(self.current_image.copy(), **params)
     
-    def process_compress(self):
+    def process_transform(self):
+        """Xử lý biến đổi hình học"""
+        transform_name = self.transform_var.get()
+        transform_info = self.transforms_info.get(transform_name)
+        
+        if not transform_info:
+            raise Exception(f"Không tìm thấy transform: {transform_name}")
+        
+        # Lấy function
+        transform_func = transform_info['func']
+        
+        # Thu thập giá trị tham số từ sliders
+        params = {}
+        for param_name, param_var in self.param_values.items():
+            params[param_name] = param_var.get()
+        
+        # Áp dụng transform với tham số
+        self.processed_image = transform_func(self.current_image.copy(), **params)
+    
         """Xử lý nén ảnh"""
         quality = self.quality_var.get()
         output_format = self.format_var.get()
@@ -742,68 +1184,6 @@ class ImageProcessingGUI:
         else:
             raise Exception(msg)
     
-    def process_sketch(self):
-        """Xử lý phác họa"""
-        sketch_type = self.sketch_var.get()
-        
-        if sketch_type == "Black & White":
-            self.processed_image = PencilSketch.create_sketch(self.current_image)
-        elif sketch_type == "Colored":
-            self.processed_image = PencilSketch.create_colored_sketch(self.current_image)
-        else:  # Detailed
-            self.processed_image = PencilSketch.create_detailed_sketch(self.current_image)
-    
-    def process_colorize(self):
-        """Xử lý tô màu"""
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = os.path.join(OUTPUT_DIR, f"colorized_{timestamp}.jpg")
-        
-        success, msg = self.colorizer.process_image(
-            self.current_image_path,
-            output_path,
-            use_ai=self.colorizer.deoldify_available
-        )
-        
-        if success:
-            self.processed_image = self.handler.load_image(output_path)
-            self.processed_image_path = output_path
-        else:
-            raise Exception(msg)
-    
-    def process_stego(self):
-        """Xử lý steganography"""
-        mode = self.stego_mode.get()
-        
-        if mode == "hide":
-            message = self.stego_text.get("1.0", tk.END).strip()
-            if not message:
-                raise Exception("Vui lòng nhập tin nhắn cần giấu")
-            
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = os.path.join(OUTPUT_DIR, f"secret_{timestamp}.png")
-            
-            success, msg = Steganography.hide_message(
-                self.current_image_path,
-                message,
-                output_path
-            )
-            
-            if success:
-                self.processed_image = self.handler.load_image(output_path)
-                self.processed_image_path = output_path
-                messagebox.showinfo("Thành công", f"Đã giấu tin nhắn: {message[:50]}...")
-            else:
-                raise Exception(msg)
-        
-        else:  # reveal
-            success, message = Steganography.reveal_message(self.current_image_path)
-            
-            if success:
-                messagebox.showinfo("Tin nhắn ẩn", f"Nội dung: {message}")
-                self.processed_image = self.current_image.copy()
-            else:
-                raise Exception(message)
-    
     def process_watermark(self):
         """Xử lý watermark"""
         watermark_type = self.watermark_type.get()
@@ -815,21 +1195,37 @@ class ImageProcessingGUI:
             if not text:
                 raise Exception("Vui lòng nhập nội dung watermark")
             
-            success, msg = Watermark.add_text_watermark(
+            # Lấy tham số từ GUI
+            position = self.watermark_position.get()
+            x_offset = self.watermark_x_offset.get()
+            y_offset = self.watermark_y_offset.get()
+            font_scale = self.watermark_font_scale.get()
+            thickness = self.watermark_thickness.get()
+            color = self.watermark_color
+            
+            # Gọi hàm watermark tùy chỉnh
+            success, msg = self.add_text_watermark_custom(
                 self.current_image_path,
                 text,
                 output_path,
-                position='bottom-right'
+                position=position,
+                x_offset=x_offset,
+                y_offset=y_offset,
+                font_scale=font_scale,
+                color=color,
+                thickness=thickness
             )
         else:  # image
             if not hasattr(self, 'watermark_image_path') or not self.watermark_image_path:
                 raise Exception("Vui lòng chọn ảnh watermark")
             
+            transparency = self.watermark_transparency.get()
+            
             success, msg = Watermark.add_image_watermark(
                 self.current_image_path,
                 self.watermark_image_path,
                 output_path,
-                transparency=0.6
+                transparency=transparency
             )
         
         if success:
@@ -837,6 +1233,74 @@ class ImageProcessingGUI:
             self.processed_image_path = output_path
         else:
             raise Exception(msg)
+    
+    def add_text_watermark_custom(self, image_path, text, output_path, 
+                                   position='bottom-right', x_offset=0, y_offset=0,
+                                   font_scale=2, color=(255, 255, 255), thickness=3):
+        """
+        Thêm watermark chữ với vị trí tùy chỉnh
+        
+        Args:
+            image_path: Đường dẫn ảnh
+            text: Nội dung watermark
+            output_path: Đường dẫn kết quả
+            position: Vị trí cơ bản
+            x_offset: Dịch chuyển theo trục X
+            y_offset: Dịch chuyển theo trục Y
+            font_scale: Kích thước chữ
+            color: Màu chữ (B, G, R)
+            thickness: Độ dày nét
+        """
+        try:
+            image = cv2.imread(image_path)
+            h, w = image.shape[:2]
+            
+            font = cv2.FONT_HERSHEY_SIMPLEX
+            
+            # Tính kích thước text
+            (text_w, text_h), _ = cv2.getTextSize(text, font, font_scale, thickness)
+            
+            # Xác định vị trí cơ bản
+            margin = 20
+            
+            if position == 'top-left':
+                x, y = margin, text_h + margin
+            elif position == 'top-center':
+                x, y = (w - text_w) // 2, text_h + margin
+            elif position == 'top-right':
+                x, y = w - text_w - margin, text_h + margin
+            elif position == 'middle-left':
+                x, y = margin, (h + text_h) // 2
+            elif position == 'center':
+                x, y = (w - text_w) // 2, (h + text_h) // 2
+            elif position == 'middle-right':
+                x, y = w - text_w - margin, (h + text_h) // 2
+            elif position == 'bottom-left':
+                x, y = margin, h - margin
+            elif position == 'bottom-center':
+                x, y = (w - text_w) // 2, h - margin
+            else:  # bottom-right
+                x, y = w - text_w - margin, h - margin
+            
+            # Áp dụng offset
+            x += x_offset
+            y += y_offset
+            
+            # Đảm bảo không vượt khỏi ảnh
+            x = max(0, min(x, w - text_w))
+            y = max(text_h, min(y, h))
+            
+            # Vẽ bóng đổ (tạo độ nổi bật)
+            cv2.putText(image, text, (x + 2, y + 2), font, font_scale, 
+                       (0, 0, 0), thickness + 1)
+            
+            # Vẽ text chính
+            cv2.putText(image, text, (x, y), font, font_scale, color, thickness)
+            
+            cv2.imwrite(output_path, image)
+            return True, f"Đã thêm watermark text: {output_path}"
+        except Exception as e:
+            return False, f"Lỗi: {str(e)}"
     
     def save_image(self):
         """Lưu ảnh kết quả"""
@@ -869,3 +1333,10 @@ class ImageProcessingGUI:
         """Cập nhật status bar"""
         self.status_bar.config(text=f"📌 {message}")
         self.root.update()
+
+
+# Chạy ứng dụng
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = ImageProcessingGUI(root)
+    root.mainloop()
